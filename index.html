@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Simple Pool ID Calculator</title>
+    <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.2/dist/ethers.umd.min.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+            background-color: #ffffff;
+            color: #000000;
+            padding: 2rem;
+        }
+        textarea {
+            width: 100%;
+            max-width: 600px;
+            padding: 8px;
+            margin-bottom: 1rem;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+        button {
+            padding: 10px 15px;
+            font-size: 1rem;
+            cursor: pointer;
+            border: 1px solid #000;
+            background-color: #fff;
+            color: #000;
+            border-radius: 4px;
+        }
+        button:hover {
+            background-color: #f0f0f0;
+        }
+        #resultContainer {
+            margin-top: 1.5rem;
+            padding: 1rem;
+            border: 1px solid #eee;
+            background-color: #f9f9f9;
+            word-break: break-all;
+        }
+        #errorContainer {
+            margin-top: 1.5rem;
+            padding: 1rem;
+            border: 1px solid #ffcccc;
+            background-color: #fffafa;
+            color: #d8000c;
+        }
+        code { font-family: monospace; }
+    </style>
+</head>
+<body>
+    <h1>Pool ID Calculator</h1>
+    <p>Paste your key struct into the text area below.</p>
+
+    <textarea id="keyStructInput" rows="10" cols="70">{
+ "currency0": "0x0000000000000000000000000000000000000000",
+ "currency1": "0x0000000000000000000000000000000000000000",
+ "hooks": "0x0000000000000000000000000000000000000000",
+ "poolManager": "0x0000000000000000000000000000000000000000",
+ "fee": "0",
+ "parameters": "0x0000000000000000000000000000000000000000000000000000000000000000"
+}</textarea>
+
+    <br />
+
+    <button id="computeButton">Compute Pool ID</button>
+
+    <div id="resultContainer" style="display: none;">
+        <strong>Computed Pool ID:</strong>
+        <p><code id="result"></code></p>
+    </div>
+
+    <div id="errorContainer" style="display: none;">
+        <strong>Error:</strong>
+        <p id="errorMessage"></p>
+    </div>
+
+    <script>
+        document.addEventListener("DOMContentLoaded", () => {
+            const btn = document.getElementById("computeButton");
+            const input = document.getElementById("keyStructInput");
+            const resultContainer = document.getElementById("resultContainer");
+            const errorContainer = document.getElementById("errorContainer");
+            const resultEl = document.getElementById("result");
+            const errorEl = document.getElementById("errorMessage");
+
+            btn.addEventListener("click", () => {
+                resultContainer.style.display = "none";
+                errorContainer.style.display = "none";
+                try {
+                    const key = new Function("return " + input.value)();
+                    const types = ["address", "address", "address", "address", "uint24", "bytes32"];
+                    const values = [
+                         key.currency0, key.currency1, key.hooks, key.poolManager, BigInt(key.fee), key.parameters
+                    ];
+
+                    const encoded = ethers.AbiCoder.defaultAbiCoder().encode(types, values);
+                    const poolId = ethers.keccak256(encoded);
+
+                    resultEl.textContent = poolId;
+                    resultContainer.style.display = "block";
+                } catch (err) {
+                    errorEl.textContent = err.message || String(err);
+                    errorContainer.style.display = "block";
+                }
+            });
+        });
+    </script>
+</body>
+</html>
