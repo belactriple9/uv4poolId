@@ -52,16 +52,9 @@
 </head>
 <body>
     <h1>Pool ID Calculator</h1>
-    <p>Paste your key struct into the text area below.</p>
+    <p>Paste your PoolKey struct into the text area below. This tool supports both Uniswap v4 and PancakeSwap Infinity PoolKey shapes.</p>
 
-    <textarea id="keyStructInput" rows="10" cols="70">{
- "currency0": "0x0000000000000000000000000000000000000000",
- "currency1": "0x0000000000000000000000000000000000000000",
- "hooks": "0x0000000000000000000000000000000000000000",
- "poolManager": "0x0000000000000000000000000000000000000000",
- "fee": "0",
- "parameters": "0x0000000000000000000000000000000000000000000000000000000000000000"
-}</textarea>
+    <textarea id="keyStructInput" rows="8" cols="70">{"currency0":"0x0000000000000000000000000000000000000000","currency1":"0x77e06c9eccf2e797fd462a92b6d7642ef85b0a44","fee":"3000","tickSpacing":"60","hooks":"0x0000000000000000000000000000000000000000"}</textarea>
 
     <br />
 
@@ -78,6 +71,59 @@
     </div>
 
     <script>
+        // Helper: basic address validation
+        function isAddress(value) {
+            return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
+        }
+
+        function ensureAddr(v, name) {
+            if (!isAddress(v)) {
+                throw new Error(`${name} is not a valid 0x address: ${String(v)}`);
+            }
+            // checksum & normalize
+            return ethers.getAddress(v);
+        }
+
+        const MAX_UINT24 = (1n << 24n) - 1n;
+        const MIN_INT24  = -(1n << 23n);
+        const MAX_INT24  = (1n << 23n) - 1n;
+
+        function parseUint24(v, name) {
+            let n;
+            try {
+                n = BigInt(v);
+            } catch {
+                throw new Error(`${name} must be an integer (uint24-compatible)`);
+            }
+            if (n < 0n || n > MAX_UINT24) {
+                throw new Error(`${name} out of uint24 range: ${n.toString()}`);
+            }
+            return n;
+        }
+
+        function parseInt24(v, name) {
+            let n;
+            try {
+                n = BigInt(v);
+            } catch {
+                throw new Error(`${name} must be an integer (int24-compatible)`);
+            }
+            if (n < MIN_INT24 || n > MAX_INT24) {
+                throw new Error(`${name} out of int24 range: ${n.toString()}`);
+            }
+            return n;
+        }
+
+        function parseBytes32(v, name) {
+            if (typeof v !== "string") {
+                throw new Error(`${name} must be a 0x-prefixed 32-byte hex string`);
+            }
+            if (!/^0x[0-9a-fA-F]{64}$/.test(v)) {
+                throw new Error(`${name} must be a 0x-prefixed 32-byte hex string (bytes32)`);
+            }
+            return v;
+        }
+
         document.addEventListener("DOMContentLoaded", () => {
             const btn = document.getElementById("computeButton");
             const input = document.getElementById("keyStructInput");
@@ -89,17 +135,91 @@
             btn.addEventListener("click", () => {
                 resultContainer.style.display = "none";
                 errorContainer.style.display = "none";
-                try {
-                    const key = new Function("return " + input.value)();
-                    const types = ["address", "address", "address", "address", "uint24", "bytes32"];
-                    const values = [
-                         key.currency0, key.currency1, key.hooks, key.poolManager, BigInt(key.fee), key.parameters
-                    ];
 
-                    const encoded = ethers.AbiCoder.defaultAbiCoder().encode(types, values);
+                try {
+                    const raw = input.value.trim();
+                    if (!raw) {
+                        throw new Error("Input is empty.");
+                    }
+
+                    const key = JSON.parse(raw);
+
+                    // Detect protocol / struct shape:
+                    //
+                    // PancakeSwap Infinity PoolKey:
+                    //   struct PoolKey {
+                    //     Currency    currency0;
+                    //     Currency    currency1;
+                    //     IHooks      hooks;
+                    //     IPoolManager poolManager;
+                    //     uint24      fee;
+                    //     bytes32     parameters;
+                    //   }
+                    //
+                    // Uniswap v4 PoolKey:
+                    //   struct PoolKey {
+                    //     Currency currency0;
+                    //     Currency currency1;
+                    //     uint24   fee;
+                    //     int24    tickSpacing;
+                    //     IHooks   hooks;
+                    //   }
+
+                    let types = [];
+                    let values = [];
+                    let detected = "";
+
+                    const hasTickSpacing = Object.prototype.hasOwnProperty.call(key, "tickSpacing");
+                    const hasPoolManager = Object.prototype.hasOwnProperty.call(key, "poolManager");
+                    const hasParameters  = Object.prototype.hasOwnProperty.call(key, "parameters");
+
+                    if (hasPoolManager || hasParameters) {
+                        // ---------- PancakeSwap Infinity PoolKey ----------
+                        detected = "PancakeSwap Infinity (6-field PoolKey)";
+
+                        const currency0 = ensureAddr(key.currency0, "currency0");
+                        const currency1 = ensureAddr(key.currency1, "currency1");
+                        const hooks     = ensureAddr(key.hooks, "hooks");
+                        const poolMgr   = ensureAddr(key.poolManager, "poolManager");
+                        const fee       = parseUint24(key.fee, "fee");
+
+                        // parameters must be bytes32; default 0x00..00 if omitted
+                        let parameters = key.parameters;
+                        if (parameters == null) {
+                            parameters = "0x" + "0".repeat(64);
+                        }
+                        parameters = parseBytes32(parameters, "parameters");
+
+                        types = ["address", "address", "address", "address", "uint24", "bytes32"];
+                        values = [currency0, currency1, hooks, poolMgr, fee, parameters];
+
+                    } else if (hasTickSpacing) {
+                        // ---------- Uniswap v4 PoolKey ----------
+                        detected = "Uniswap v4 (5-field PoolKey)";
+
+                        const currency0   = ensureAddr(key.currency0, "currency0");
+                        const currency1   = ensureAddr(key.currency1, "currency1");
+                        const fee         = parseUint24(key.fee, "fee");
+                        const tickSpacing = parseInt24(key.tickSpacing, "tickSpacing");
+                        const hooks       = ensureAddr(key.hooks, "hooks");
+
+                        types = ["address", "address", "uint24", "int24", "address"];
+                        values = [currency0, currency1, fee, tickSpacing, hooks];
+
+                    } else {
+                        throw new Error(
+                            "Unrecognized PoolKey shape.\n\n" +
+                            "- For Uniswap v4, include: currency0, currency1, fee, tickSpacing, hooks.\n" +
+                            "- For PancakeSwap Infinity, include: currency0, currency1, hooks, poolManager, fee, parameters."
+                        );
+                    }
+
+                    const abi = ethers.AbiCoder.defaultAbiCoder();
+                    const encoded = abi.encode(types, values);
                     const poolId = ethers.keccak256(encoded);
 
-                    resultEl.textContent = poolId;
+                    resultEl.textContent =
+                        poolId + "\n\n(Detected struct: " + detected + ")";
                     resultContainer.style.display = "block";
                 } catch (err) {
                     errorEl.textContent = err.message || String(err);
